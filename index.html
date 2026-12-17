@@ -275,6 +275,19 @@ html.xm .tgc .twg{animation:twg 2.6s ease-in-out infinite}
 .rcrow{display:flex;justify-content:space-between;gap:10px;padding:3px 0;font-size:15px;color:var(--muted)}.rcrow.win{color:var(--fg);font-weight:700}.rcrow b{font-variant-numeric:tabular-nums}
 .rcg p{margin:8px 0 4px;font-size:14px;line-height:1.5}
 .rctags{display:flex;flex-wrap:wrap;gap:6px;margin-top:6px}.rctags span{font:600 11px system-ui,sans-serif;padding:3px 9px;border-radius:999px;border:1px solid var(--accent);color:var(--accent)}
+.po h3{font-size:1.2rem;margin:22px 0 8px}
+.brw{overflow-x:auto;padding-bottom:8px}
+.br{position:relative;display:flex;gap:34px;min-width:max-content}
+.br svg{position:absolute;left:0;top:0;pointer-events:none;fill:none;stroke:var(--muted);stroke-width:2;opacity:.6}
+.brc{display:flex;flex-direction:column;width:230px}
+.brc>h4{margin:0 0 6px;font:700 14px system-ui,sans-serif}.brc>h4 small{display:block;font-weight:400;color:var(--muted)}
+.brg{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:12px}
+.bg{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:4px 10px;font:14px system-ui,sans-serif}
+.bg.fin{border:2px solid var(--accent)}.bg.bye{border-style:dashed}
+.bg .row{padding:6px 0;align-items:center}.bg .row>span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bg .row i{display:inline-block;width:18px;font-style:normal;font-size:11px;color:var(--muted)}
+.bg .won{font-weight:700;color:var(--accent)}.bg .lost{color:var(--muted)}
+.bgx{display:flex;flex-wrap:wrap;gap:12px}.bgx>div{width:230px}.bgx small{font:600 12px system-ui,sans-serif;color:var(--muted)}
 </style>
 <script>
 (function () {
@@ -445,6 +458,77 @@ async function init() {
   go();
 }
 
+/* ---------- playoff bracket ---------- */
+let BRL = [];
+function playoffSeeds(s) {
+  const better = (a, b) => b.settings.wins - a.settings.wins || pts(b) - pts(a), all = [...s.ro].sort(better), lead = {};
+  if (s.lg.settings.divisions) all.forEach(r => { const d = r.settings.division; if (d && !lead[d]) lead[d] = r; });
+  const top = Object.values(lead).sort(better);
+  return Object.fromEntries([...top, ...all.filter(r => !top.includes(r))].map((r, i) => [r.roster_id, i + 1]));
+}
+async function bracketHtml(s) {
+  const st = s.lg.settings, start = st.playoff_week_start || 15, type = st.playoff_round_type || 0, leg = st.leg || 1, seed = playoffSeeds(s);
+  const [wb, lb] = await Promise.all(['winners', 'losers'].map(k => get(`/league/${s.id}/${k}_bracket`).catch(() => [])));
+  if (!wb || !wb.length) return '<p class="msg">Sleeper hasn\'t posted the playoff bracket yet.</p>';
+  const total = Math.max(...wb.map(g => g.r));
+  const weeksOf = r => type === 2 ? [start + 2 * r - 2, start + 2 * r - 1] : type === 1 && r === total ? [start + r - 1, start + r] : [start + r - 1];
+  const need = [...new Set([...wb, ...(lb || [])].flatMap(g => weeksOf(g.r)))].filter(w => w <= leg), M = {};
+  await Promise.all(need.map(async w => M[w] = await get(`/league/${s.id}/matchups/${w}`).catch(() => [])));
+  const entry = (w, id) => (M[w] || []).find(x => x.roster_id === id);
+  const card = (g, cls) => {
+    const wks = weeksOf(g.r), played = wks.filter(w => M[w]);
+    const row = id => {
+      if (!id) return '<div class="row"><span class="lost">To be decided</span></div>';
+      const score = played.length ? played.reduce((n, w) => n + ((entry(w, id) || {}).points || 0), 0).toFixed(2) : '';
+      return `<div class="row ${g.w ? (g.w === id ? 'won' : 'lost') : ''}"><span><i>${seed[id] || ''}</i>${esc(s.rname[id])}</span><b>${score}</b></div>`;
+    };
+    const w = played[played.length - 1], a = w && entry(w, g.t1), b = w && entry(w, g.t2);
+    const tap = a && b && a.matchup_id != null && a.matchup_id === b.matchup_id ? ` click" tabindex="0" role="button" onclick="openMu(${w},${a.matchup_id})" onkeydown="if(event.key==='Enter')openMu(${w},${a.matchup_id})` : '';
+    return `<div class="bg mu ${cls || ''}${tap}">${row(g.t1)}${row(g.t2)}</div>`;
+  };
+  BRL = [];
+  const tree = (list, title, finalName) => {
+    const last = Math.max(...list.map(g => g.r)), by = Object.fromEntries(list.map(g => [g.m, g]));
+    const cols = Array.from({length: last}, () => []), key = title.replace(/\W/g, '');
+    const walk = (g, parent) => {
+      const id = key + g.m;
+      cols[g.r - 1].push(`<div id="${id}">${card(g, g.p === 1 ? 'fin' : '')}</div>`);
+      if (parent) BRL.push([id, parent]);
+      ['t1', 't2'].forEach((t, i) => {
+        const from = g[t + '_from'];
+        if (from && from.w && by[from.w]) walk(by[from.w], id);
+        else if (g.r > 1 && g[t]) {
+          const bid = id + 'b' + i;
+          cols[g.r - 2].push(`<div id="${bid}" class="bg bye"><div class="row"><span><i>${seed[g[t]] || ''}</i>${esc(s.rname[g[t]])}</span><span class="lost">Bye</span></div></div>`);
+          BRL.push([bid, id]);
+        }
+      });
+    };
+    const final = list.find(g => g.p === 1) || list.find(g => g.r === last);
+    walk(final);
+    const name = r => r === last ? finalName : r === last - 1 ? 'Semifinals' : 'First round';
+    return `<h3>${title}</h3><div class="brw"><div class="br">${cols.map((c, i) => `<div class="brc"><h4>${name(i + 1)}<small>Week ${weeksOf(i + 1).join(' and ')}</small></h4><div class="brg">${c.join('')}</div></div>`).join('')}</div></div>`;
+  };
+  const extra = wb.filter(g => g.p > 1).sort((a, b) => a.p - b.p);
+  const champ = s.champ ? `<p class="sub">🏆 ${esc(s.rname[s.champ])} won the championship.</p>` : '';
+  return `<div class="po">${champ}${tree(wb, 'Championship bracket', 'Championship')}
+    ${extra.length ? `<h3>Placement games</h3><div class="bgx">${extra.map(g => `<div><small>${g.p === 3 ? '3rd' : g.p + 'th'} place, week ${weeksOf(g.r).join(' and ')}</small>${card(g)}</div>`).join('')}</div>` : ''}
+    ${lb && lb.length ? tree(lb, 'Lower bracket', 'Lower final') : ''}</div>`;
+}
+function bracketLines() {
+  document.querySelectorAll('.br').forEach(br => {
+    const o = br.getBoundingClientRect();
+    const d = BRL.map(([a, b]) => {
+      const x = document.getElementById(a), y = document.getElementById(b); if (!x || !y || !br.contains(x)) return '';
+      const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(), x1 = p.right - o.left, y1 = p.top + p.height / 2 - o.top, x2 = q.left - o.left, y2 = q.top + q.height / 2 - o.top;
+      return `M${x1} ${y1}H${(x1 + x2) / 2}V${y2}H${x2}`;
+    }).join('');
+    br.querySelector(':scope>svg')?.remove();
+    br.insertAdjacentHTML('afterbegin', `<svg width="${br.scrollWidth}" height="${br.scrollHeight}" aria-hidden="true"><path d="${d}"/></svg>`);
+  });
+}
+addEventListener('resize', bracketLines);
+
 /* ---------- views ---------- */
 const views = {
   async home() {
@@ -460,12 +544,13 @@ const views = {
     m.forEach(x => (g[x.matchup_id] ??= []).push(x));
     const rr = Object.fromEntries(s.ro.map(r => [r.roster_id, r]));
     const cards = Object.entries(g).map(([mid, p]) => `<div class="mu click" tabindex="0" role="button" onclick="openMu(${w},${mid})" onkeydown="if(event.key==='Enter')openMu(${w},${mid})">${p.map(x => `<div class="row"><span>${esc(s.rname[x.roster_id])} <span class="rec">${rec(rr[x.roster_id])}</span></span><b>${(x.points || 0).toFixed(2)}</b></div>`).join('')}</div>`).join('');
-    setTimeout(oddsFill, 0);
+    const playoffs = w >= (s.lg.settings.playoff_week_start || 15), bracket = playoffs ? await bracketHtml(s) : '';
+    setTimeout(oddsFill, 0); setTimeout(bracketLines, 50);
     const hasMed = !!s.lg.settings.league_average_match, H = h2hOf(await seasonPairs(s));
     const split = r => { const h = H[r.roster_id] || {w: 0, l: 0, t: 0}; return `<td>${h.w}-${h.l}${h.t ? '-' + h.t : ''}</td><td>${Math.max(0, r.settings.wins - h.w)}-${Math.max(0, r.settings.losses - h.l)}</td>`; };
     const st = [...s.ro].sort((a, b) => b.settings.wins - a.settings.wins || pts(b) - pts(a));
     const cut = s.lg.settings.playoff_teams || 6;
-    return `<h2>Matchups</h2>${weekSel(w, 'matchups')}<p class="sub">Tap a matchup to see both rosters and live scoring.</p><div class="mus">${cards || '<p class="msg">No matchups for this week yet.</p>'}</div>
+    return `<h2>Matchups</h2>${weekSel(w, 'matchups')}<p class="sub">Tap a matchup to see both rosters and live scoring.</p>${playoffs ? bracket : `<div class="mus">${cards || '<p class="msg">No matchups for this week yet.</p>'}</div>`}
     <h2>Playoff odds</h2><div id="odds"><p class="msg">Running the numbers…</p></div>
     <h2>Standings</h2><p class="sub">Top ${cut} make the playoffs. Ties broken by points scored.</p><div class="scroll"><table><tr><th>#</th><th>Team</th><th>Manager</th><th>W-L</th>${hasMed ? '<th>Head-to-head</th><th>Median</th>' : ''}<th>PF</th></tr>
     ${st.map((r, i) => `<tr${i < cut ? ' style="border-left:3px solid var(--accent)"' : ''}><td>${i + 1}</td><td>${esc(s.rname[r.roster_id])}</td><td>${esc(s.mgr[r.owner_id])}</td><td>${rec(r)}</td>${hasMed ? split(r) : ''}<td>${pts(r).toFixed(2)}</td></tr>`).join('')}</table></div>${hasMed ? '<p class="sub" style="margin-top:10px">W-L is the record Sleeper uses for the playoffs, which also counts a win or loss against the league median each week. Head-to-head and Median split it into real matchups and median results.</p>' : ''}`;
